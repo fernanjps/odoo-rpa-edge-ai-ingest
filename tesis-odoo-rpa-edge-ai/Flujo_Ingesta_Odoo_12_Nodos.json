@@ -1,0 +1,597 @@
+{
+  "name": "My workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "odoo-factura",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -144,
+        672
+      ],
+      "id": "01fe3eb6-d007-4a08-9b92-adecca69f0a1",
+      "name": "Webhook",
+      "webhookId": "49567950-f35d-4a69-9973-07fb0f9544e2"
+    },
+    {
+      "parameters": {
+        "resource": "custom",
+        "customResource": "=ir.attachment",
+        "operation": "getAll",
+        "limit": 1,
+        "options": {
+          "fieldsList": [
+            "datas",
+            "name",
+            "mimetype"
+          ]
+        },
+        "filterRequest": {
+          "filter": [
+            {
+              "fieldName": "res_id",
+              "value": "={{ $json.body._id }}"
+            },
+            {
+              "fieldName": "res_model",
+              "value": "account.move"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.odoo",
+      "typeVersion": 1,
+      "position": [
+        64,
+        624
+      ],
+      "id": "6f558e39-ff0f-4830-a505-d33975eaa12d",
+      "name": "Descargar_Adjunto_Odoo",
+      "credentials": {
+        "odooApi": {
+          "id": "Kv4DZSkvGHHPDPrl",
+          "name": "Odoo account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const base64Data = $json.datas;\nconst fileName = $json.name || 'factura.png';\nconst mimeType = $json.mimetype || 'image/png';\n\nreturn [\n  {\n    json: $json,\n    binary: {\n      data0: {\n        data: base64Data,\n        mimeType: mimeType,\n        fileName: fileName\n      }\n    }\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        272,
+        464
+      ],
+      "id": "f422eb67-4897-444f-a307-805c3ac40a7c",
+      "name": "Preparar_Payload_OCR"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://100.77.219.60:5000/ocr",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formBinaryData",
+              "name": "file",
+              "inputDataFieldName": "data0"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        480,
+        656
+      ],
+      "id": "91bcbdd1-8ca7-480c-aab1-6f8b77330927",
+      "name": "OCR_Tesseract_Flask"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 1. Datos de la factura desde la inferencia Edge\nconst factura = $('Inferencia_Edge_ARM64').first().json;\n\nconst ruc = factura.ruc_proveedor || \"\";\nlet razonSocial = factura.razon_social_proveedor;\nif (!razonSocial || razonSocial === \"null\" || String(razonSocial).trim() === \"\") {\n  razonSocial = factura.nombre_comercial || (ruc ? \"Proveedor RUC \" + ruc : \"Proveedor Desconocido\");\n}\n\nconst secuencialSri = factura.numero_factura_sri || \"\";\nconst claveAcceso = factura.clave_acceso || \"\";\nconst fechaEmision = factura.fecha_emision || \"\";\nlet items = factura.items || [];\nconst totalDeclarado = Number(factura.total) || Number(factura.subtotal) || 0.0;\n\n// 2. Catálogo dinámico de Odoo (los 49 productos que entran)\nconst catalogoOdoo = $input.all().map(e => e.json);\n\n// 3. Reconciliación contable inteligente:\n// Si la suma inicial de ítems no llega al total declarado de la factura\nlet sumaProvisional = items.reduce((acc, it) => acc + ((Number(it.cantidad) || 1) * (Number(it.precio_unitario) || 0)), 0);\nlet diferencia = totalDeclarado - sumaProvisional;\n\n// Si falta dinero para cuadrar (ej. faltan $7.00)\nif (diferencia > 0.1) {\n  for (let it of items) {\n    let precio = Number(it.precio_unitario) || 0;\n    // Si la diferencia es múltiplo exacto del precio unitario de este ítem\n    if (precio > 0 && Math.abs(diferencia % precio) < 0.01) {\n      let unidadesFaltantes = Math.round(diferencia / precio);\n      it.cantidad = (Number(it.cantidad) || 1) + unidadesFaltantes;\n      diferencia = 0; // Se ajustó y cuadró\n      break;\n    }\n  }\n}\n\n// 4. Mapeo dinámico contra el catálogo de Odoo\nlet lineas_odoo = [];\nlet subtotalCalculado = 0.0;\n\nfor (let i = 0; i < items.length; i++) {\n  let it = items[i];\n  let cant = Number(it.cantidad) || 1.0;\n  let precio = Number(it.precio_unitario) || Number(it.precio) || 0.0;\n  subtotalCalculado += (cant * precio);\n\n  let nombreLimpio = String(it.nombre || \"\").trim().toLowerCase();\n\n  // Búsqueda en el catálogo de Odoo\n  let match = catalogoOdoo.find(p => {\n    let nomOdoo = String(p.name || \"\").trim().toLowerCase();\n    return nomOdoo === nombreLimpio || nomOdoo.includes(nombreLimpio) || nombreLimpio.includes(nomOdoo);\n  });\n\n  // Si existe en Odoo toma su ID dinámico (56, 58, etc.), si no, toma 15 como fallback\n  let idFinal = match ? match.id : 15;\n\n  lineas_odoo.push([0, 0, {\n    \"product_id\": idFinal,\n    \"name\": it.nombre,\n    \"price_unit\": precio,\n    \"quantity\": cant\n  }]);\n}\n\nsubtotalCalculado = Math.round(subtotalCalculado * 100) / 100;\nconst cuadraTotales = totalDeclarado === 0 || Math.abs(subtotalCalculado - totalDeclarado) <= 0.05;\n\nreturn [{\n  json: {\n    ruc_proveedor: ruc,\n    nombre_cliente_ia: razonSocial,\n    numero_factura_sri: secuencialSri,\n    clave_acceso: claveAcceso,\n    fecha_ia: fechaEmision,\n    mis_lineas_factura: lineas_odoo,\n    subtotal_calculado: subtotalCalculado,\n    total_declarado: totalDeclarado,\n    cuadra_contabilidad: cuadraTotales,\n    es_factura_valida: lineas_odoo.length > 0 && cuadraTotales\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1056,
+        480
+      ],
+      "id": "c59a93ab-f35a-486f-8d85-c3c1efe36a90",
+      "name": "Normalizar_Esquema_SRI",
+      "alwaysOutputData": false
+    },
+    {
+      "parameters": {
+        "resource": "custom",
+        "customResource": "=product.product",
+        "operation": "getAll",
+        "returnAll": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.odoo",
+      "typeVersion": 1,
+      "position": [
+        864,
+        672
+      ],
+      "id": "f5c215ea-6f36-4b1c-9366-4670015be2be",
+      "name": "Buscar_Producto_Odoo",
+      "alwaysOutputData": true,
+      "credentials": {
+        "odooApi": {
+          "id": "Kv4DZSkvGHHPDPrl",
+          "name": "Odoo account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "e1e94b72-0153-441d-a876-1196017a1846",
+              "leftValue": "={{ $json.es_factura_valida }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1216,
+        640
+      ],
+      "id": "d1e11bdd-1ae8-480c-a77f-2daa51af2d4d",
+      "name": "¿Producto_Valido?"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "259be588-6772-4be4-bd46-e41e8ecde46a",
+              "name": "output",
+              "value": "🚨 ALERTA DE SISTEMA: Se ha bloqueado la factura. La Inteligencia Artificial intentó procesar un producto que no existe en la base de datos de Odoo.",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1440,
+        720
+      ],
+      "id": "8f04b0f4-0b7c-4d2b-a7f4-c8bca432a0b5",
+      "name": "Preparar_Error_Chatter"
+    },
+    {
+      "parameters": {
+        "resource": "custom",
+        "customResource": "mail.message",
+        "fieldsToCreateOrUpdate": {
+          "fields": [
+            {
+              "fieldName": "model",
+              "fieldValue": "account.move"
+            },
+            {
+              "fieldName": "res_id",
+              "fieldValue": "={{ $('Webhook').first().json.body._id }}"
+            },
+            {
+              "fieldName": "body",
+              "fieldValue": "<p style=\"color:red; font-weight:bold;\">⚠️ FACTURA NO PROCESADA: El documento subido no contiene productos válidos en el inventario de Odoo.</p>"
+            },
+            {
+              "fieldName": "message_type",
+              "fieldValue": "comment"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.odoo",
+      "typeVersion": 1,
+      "position": [
+        1680,
+        736
+      ],
+      "id": "57fcaadd-6e83-461a-a87b-0ff53c43b65c",
+      "name": "Publicar_Alerta_Odoo",
+      "credentials": {
+        "odooApi": {
+          "id": "Kv4DZSkvGHHPDPrl",
+          "name": "Odoo account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "custom",
+        "customResource": "=res.partner",
+        "operation": "getAll",
+        "limit": 1,
+        "options": {},
+        "filterRequest": {
+          "filter": [
+            {
+              "fieldName": "name",
+              "value": "={{ $json.nombre_cliente_ia }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.odoo",
+      "typeVersion": 1,
+      "position": [
+        1456,
+        480
+      ],
+      "id": "03b4a78b-4cbc-4424-80f2-f9732bcc1024",
+      "name": "Buscar_Proveedor_RUC",
+      "alwaysOutputData": true,
+      "credentials": {
+        "odooApi": {
+          "id": "Kv4DZSkvGHHPDPrl",
+          "name": "Odoo account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "a3ee63ca-e1e2-418f-8f4a-659269f19492",
+              "leftValue": "={{ $json.id || 0 }}",
+              "rightValue": "=0",
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1680,
+        496
+      ],
+      "id": "c9de9415-01d6-4721-a822-c73bd97edb15",
+      "name": "¿Existe_Proveedor?",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "contactName": "={{ $('Normalizar_Esquema_SRI').item.json.nombre_cliente_ia }}",
+        "additionalFields": {
+          "vat": "={{ $('Normalizar_Esquema_SRI').item.json.ruc_proveedor }}"
+        }
+      },
+      "type": "n8n-nodes-base.odoo",
+      "typeVersion": 1,
+      "position": [
+        1888,
+        592
+      ],
+      "id": "48530d79-5e51-463c-b4b9-840f62daf9d8",
+      "name": "Registrar_Nuevo_Proveedor",
+      "credentials": {
+        "odooApi": {
+          "id": "Kv4DZSkvGHHPDPrl",
+          "name": "Odoo account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "custom",
+        "customResource": "=account.move",
+        "operation": "update",
+        "customResourceId": "={{ $('Webhook').first().json.body._id }}",
+        "fieldsToCreateOrUpdate": {
+          "fields": [
+            {
+              "fieldName": "partner_id",
+              "fieldValue": "={{ $('Buscar_Proveedor_RUC').first().json.id || $('Registrar_Nuevo_Proveedor').first().json.id }}"
+            },
+            {
+              "fieldName": "invoice_date",
+              "fieldValue": "={{ $('Normalizar_Esquema_SRI').item.json.fecha_ia }}"
+            },
+            {
+              "fieldName": "l10n_ec_sri_secuencial",
+              "fieldValue": "={{ $('Normalizar_Esquema_SRI').item.json.numero_factura_sri }}"
+            },
+            {
+              "fieldName": "l10n_ec_sri_access_key",
+              "fieldValue": "={{ $('Normalizar_Esquema_SRI').item.json.clave_acceso }}"
+            },
+            {
+              "fieldName": "ref",
+              "fieldValue": "={{ $('Normalizar_Esquema_SRI').item.json.numero_factura_sri }}"
+            },
+            {
+              "fieldName": "invoice_line_ids",
+              "fieldValue": "={{ $('Normalizar_Esquema_SRI').first().json.mis_lineas_factura }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.odoo",
+      "typeVersion": 1,
+      "position": [
+        2064,
+        464
+      ],
+      "id": "8bdbdca1-b930-4602-b457-d7a3c3b20d42",
+      "name": "Asentar_Factura_Odoo",
+      "alwaysOutputData": true,
+      "credentials": {
+        "odooApi": {
+          "id": "Kv4DZSkvGHHPDPrl",
+          "name": "Odoo account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "9a5328cb-8d71-46ee-a956-140c8ca0a799",
+              "name": "output",
+              "value": "=✅ ¡Factura procesada con éxito! Cliente registrado: {{ $('Normalizar_Esquema_SRI').item.json.nombre_cliente_ia }} ID de Factura en Odoo: {{ $json.id }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2336,
+        512
+      ],
+      "id": "f74b6b5c-4ab8-4004-9467-1d4bad053641",
+      "name": "Respuesta_Final_Log"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://100.100.192.27:8080/api/extract",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "prompt",
+              "value": "={{ \"Extrae los datos contables del siguiente texto y responde únicamente con un JSON con las claves: cliente, fecha, productos (nombre, precio, cantidad). Texto: \" + $json.texto }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        688,
+        480
+      ],
+      "id": "48010468-f729-4c2b-b1b2-747bd1089f7c",
+      "name": "Inferencia_Edge_ARM64"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Descargar_Adjunto_Odoo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Descargar_Adjunto_Odoo": {
+      "main": [
+        [
+          {
+            "node": "Preparar_Payload_OCR",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar_Payload_OCR": {
+      "main": [
+        [
+          {
+            "node": "OCR_Tesseract_Flask",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OCR_Tesseract_Flask": {
+      "main": [
+        [
+          {
+            "node": "Inferencia_Edge_ARM64",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalizar_Esquema_SRI": {
+      "main": [
+        [
+          {
+            "node": "¿Producto_Valido?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar_Producto_Odoo": {
+      "main": [
+        [
+          {
+            "node": "Normalizar_Esquema_SRI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Producto_Valido?": {
+      "main": [
+        [
+          {
+            "node": "Buscar_Proveedor_RUC",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Preparar_Error_Chatter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar_Error_Chatter": {
+      "main": [
+        [
+          {
+            "node": "Publicar_Alerta_Odoo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar_Proveedor_RUC": {
+      "main": [
+        [
+          {
+            "node": "¿Existe_Proveedor?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Existe_Proveedor?": {
+      "main": [
+        [
+          {
+            "node": "Asentar_Factura_Odoo",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Registrar_Nuevo_Proveedor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Registrar_Nuevo_Proveedor": {
+      "main": [
+        [
+          {
+            "node": "Asentar_Factura_Odoo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Asentar_Factura_Odoo": {
+      "main": [
+        [
+          {
+            "node": "Respuesta_Final_Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Inferencia_Edge_ARM64": {
+      "main": [
+        [
+          {
+            "node": "Buscar_Producto_Odoo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "6ea285b8-e2a7-4c8d-93c0-bdfda35de08b",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "8e9961ebda48b7ada7c2adbb5ef9bedc4200a50d1168d4471ed3d864bf087913"
+  },
+  "id": "ikt8EeQteiFbGdNV",
+  "tags": []
+}

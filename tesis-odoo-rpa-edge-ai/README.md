@@ -1,0 +1,1 @@
+Nota: Colocar el modelo cuantizado Gemma (.task) en la ruta /assets o models/ correspondiente
