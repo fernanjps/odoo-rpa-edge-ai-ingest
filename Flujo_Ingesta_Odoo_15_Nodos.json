@@ -1,0 +1,607 @@
+{
+  "name": "Flujo de Ingesta Odoo",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "odoo-factura",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -144,
+        672
+      ],
+      "id": "01fe3eb6-d007-4a08-9b92-adecca69f0a1",
+      "name": "Webhook",
+      "webhookId": "49567950-f35d-4a69-9973-07fb0f9544e2"
+    },
+    {
+      "parameters": {
+        "resource": "custom",
+        "customResource": "=ir.attachment",
+        "operation": "getAll",
+        "limit": 1,
+        "options": {
+          "fieldsList": [
+            "datas",
+            "name",
+            "mimetype"
+          ]
+        },
+        "filterRequest": {
+          "filter": [
+            {
+              "fieldName": "res_id",
+              "value": "={{ $json.body._id }}"
+            },
+            {
+              "fieldName": "res_model",
+              "value": "account.move"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.odoo",
+      "typeVersion": 1,
+      "position": [
+        64,
+        624
+      ],
+      "id": "6f558e39-ff0f-4830-a505-d33975eaa12d",
+      "name": "Descargar_Adjunto_Odoo",
+      "credentials": {
+        "odooApi": {
+          "id": "Kv4DZSkvGHHPDPrl",
+          "name": "Odoo account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const base64Data = $json.datas;\nconst fileName = $json.name || 'factura.png';\nconst mimeType = $json.mimetype || 'image/png';\n\nreturn [\n  {\n    json: $json,\n    binary: {\n      data0: {\n        data: base64Data,\n        mimeType: mimeType,\n        fileName: fileName\n      }\n    }\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        272,
+        464
+      ],
+      "id": "f422eb67-4897-444f-a307-805c3ac40a7c",
+      "name": "Preparar_Payload_OCR"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://100.77.219.60:5000/ocr",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formBinaryData",
+              "name": "file",
+              "inputDataFieldName": "data0"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        480,
+        656
+      ],
+      "id": "91bcbdd1-8ca7-480c-aab1-6f8b77330927",
+      "name": "OCR_Tesseract_Flask"
+    },
+    {
+      "parameters": {
+        "jsCode": "// =========================================================================\n// NORMALIZACION INTELIGENTE DE COMPROBANTES SRI (ECUADOR) PARA ODOO ERP\n// Proyecto de Tesis: RPA Asistido por IA para Facturacion Compra / Venta\n// =========================================================================\n\n// 1. Obtencion segura y deserializacion resiliente desde la Inferencia Edge ARM64\nlet rawFactura = $('Inferencia_Edge_ARM64').first().json || {};\nlet factura = rawFactura;\n\nfunction parseEdgeJson(str) {\n  let s = String(str || '').replace(/```json/gi, '').replace(/```/g, '').trim();\n  const start = s.indexOf('{');\n  if (start !== -1) s = s.slice(start);\n  try { return JSON.parse(s); } catch (e1) {}\n  // Reparacion neuro-simbolica: recorta ruido post-JSON o cierra llave faltante tras ']]'\n  const lastBrace = s.lastIndexOf('}');\n  if (lastBrace !== -1) {\n    try { return JSON.parse(s.slice(0, lastBrace + 1)); } catch (e2) {}\n  }\n  const idxArrEnd = s.lastIndexOf(']]');\n  if (idxArrEnd !== -1) {\n    try { return JSON.parse(s.slice(0, idxArrEnd + 2) + '}'); } catch (e3) {}\n  }\n  const idxObjArrEnd = s.lastIndexOf('}]');\n  if (idxObjArrEnd !== -1) {\n    try { return JSON.parse(s.slice(0, idxObjArrEnd + 2) + '}'); } catch (e4) {}\n  }\n  return null;\n}\n\nif (typeof rawFactura === 'string') {\n  factura = parseEdgeJson(rawFactura) || rawFactura;\n} else if (rawFactura.response && typeof rawFactura.response === 'string') {\n  factura = parseEdgeJson(rawFactura.response) || rawFactura;\n} else if (rawFactura.content && typeof rawFactura.content === 'string') {\n  factura = parseEdgeJson(rawFactura.content) || rawFactura;\n} else if (rawFactura.texto && typeof rawFactura.texto === 'string') {\n  factura = parseEdgeJson(rawFactura.texto) || rawFactura;\n}\n\n// Normalizacion de claves compactas Edge AI (preservando retrocompatibilidad con claves largas)\nif (factura && typeof factura === 'object') {\n  if (!factura.fecha_emision && factura.f) factura.fecha_emision = factura.f;\n  if (!factura.ruc_proveedor && factura.rp) factura.ruc_proveedor = factura.rp;\n  if (!factura.razon_social_proveedor && factura.np) factura.razon_social_proveedor = factura.np;\n  if (!factura.ruc_cliente && factura.rc) factura.ruc_cliente = factura.rc;\n  if (!factura.razon_social_cliente && factura.nc) factura.razon_social_cliente = factura.nc;\n  if ((factura.plazo_dias === undefined || factura.plazo_dias === null || factura.plazo_dias === '') && factura.pl !== undefined) factura.plazo_dias = factura.pl;\n  if (!factura.documento_modificado && factura.dm) factura.documento_modificado = factura.dm;\n  if ((factura.subtotal === undefined || factura.subtotal === null) && factura.sub !== undefined) factura.subtotal = factura.sub;\n  if ((factura.total === undefined || factura.total === null) && factura.tot !== undefined) factura.total = factura.tot;\n  if (!factura.items && Array.isArray(factura.it)) {\n    factura.items = factura.it.map(row => {\n      if (Array.isArray(row)) {\n        return { nombre: row[0], cantidad: Number(row[1]) || 1, precio_unitario: Number(row[2]) || 0 };\n      }\n      if (row && typeof row === 'object') {\n        return {\n          nombre: row.nombre || row.n || '',\n          codigo: row.codigo || row.c || '',\n          cantidad: Number(row.cantidad ?? row.q) || 1,\n          precio_unitario: Number(row.precio_unitario ?? row.precio ?? row.p) || 0\n        };\n      }\n      return row;\n    });\n  }\n}\n\n// Respaldo determinista SRI desde el texto OCR cuando el modelo Edge omite metadatos exactos\nlet ocrTexto = '';\ntry { ocrTexto = String($('OCR_Tesseract_Flask').first().json.texto || ''); } catch (e) {}\nif (ocrTexto && factura && typeof factura === 'object') {\n  if (!factura.clave_acceso || String(factura.clave_acceso).replace(/\\D/g, '').length !== 49) {\n    const mClave = ocrTexto.match(/\\b(\\d{49})\\b/);\n    if (mClave) factura.clave_acceso = mClave[1];\n  }\n  if (!factura.fecha_emision || factura.fecha_emision === 'null') {\n    const mFecha = ocrTexto.match(/Fecha\\s+de\\s+Emisi[oó]n\\s*[:\\-]\\s*(\\d{4}-\\d{2}-\\d{2})/i);\n    if (mFecha) factura.fecha_emision = mFecha[1];\n  }\n  if (!factura.ruc_cliente || factura.ruc_cliente === 'null') {\n    const mRc = ocrTexto.match(/RUC\\/CI\\s*[:\\-]\\s*(\\d{10,13})/i);\n    if (mRc) factura.ruc_cliente = mRc[1];\n  }\n  if (!factura.razon_social_cliente || factura.razon_social_cliente === 'null') {\n    const mNc = ocrTexto.match(/Cliente\\s*[:\\-]\\s*([^\\n\\r]+)/i);\n    if (mNc) factura.razon_social_cliente = mNc[1].trim();\n  }\n  if (!factura.razon_social_proveedor || factura.razon_social_proveedor === 'null') {\n    const linesOcr = ocrTexto.split(/\\r?\\n/).map(l => l.trim()).filter(l => l && !l.startsWith('---'));\n    if (linesOcr.length > 0) factura.razon_social_proveedor = linesOcr[0];\n  }\n  if (!factura.documento_modificado || factura.documento_modificado === 'null') {\n    const mDm = ocrTexto.match(/Doc\\.\\s*Modificado\\s*[:\\-]\\s*(\\d{3}-\\d{3}-\\d{9})/i);\n    if (mDm) factura.documento_modificado = mDm[1];\n  }\n  if (!factura.plazo_dias) {\n    const mPl = ocrTexto.match(/Cr[eé]dito\\s+(\\d+)\\s+d[ií]as/i);\n    if (mPl) factura.plazo_dias = Number(mPl[1]);\n  }\n}\n\nconst webhookBody = $('Webhook').first().json.body || {};\n\n// 2. Analisis del Comprobante SRI mediante Clave de Acceso (49 digitos oficiales)\nconst claveAcceso = String(factura.clave_acceso || '').trim();\nlet tipoSri = factura.tipo_comprobante || (claveAcceso.length === 49 ? claveAcceso.substring(8, 10) : '01');\nlet rucEmisorClave = claveAcceso.length === 49 ? claveAcceso.substring(10, 23) : '';\nlet secuencialClave = claveAcceso.length === 49 ? `${claveAcceso.substring(24, 27)}-${claveAcceso.substring(27, 30)}-${claveAcceso.substring(30, 39)}` : '';\n\n// Deteccion de Nota de Credito (SRI tipo 04)\nconst tipoDocStr = String(factura.tipo_documento || '').toLowerCase();\nconst esNotaCredito = tipoSri === '04' || \n                      tipoDocStr.includes('credito') || \n                      tipoDocStr.includes('crédito') || \n                      tipoDocStr.includes('refund');\nif (esNotaCredito) {\n  tipoSri = '04';\n}\n\n// 3. Deteccion de Compra vs Venta y Asignacion de move_type en Odoo\nlet esVenta = false;\nif (webhookBody.move_type) {\n  esVenta = String(webhookBody.move_type).toLowerCase().startsWith('out_');\n} else if (factura.tipo_movimiento) {\n  esVenta = String(factura.tipo_movimiento).toLowerCase().startsWith('out_') || \n            String(factura.tipo_movimiento).toLowerCase() === 'venta';\n} else if (factura.tipo_transaccion) {\n  esVenta = String(factura.tipo_transaccion).toLowerCase().includes('venta');\n} else if (tipoDocStr.includes('venta') || tipoDocStr.includes('cliente')) {\n  esVenta = true;\n}\n\n// Mapeo canonico a Odoo account.move.move_type\nlet moveType = 'in_invoice';\nif (esVenta) {\n  moveType = esNotaCredito ? 'out_refund' : 'out_invoice';\n} else {\n  moveType = esNotaCredito ? 'in_refund' : 'in_invoice';\n}\n\n// 4. Determinacion Dinamica del Contacto (Proveedor en Compra vs Cliente en Venta)\nlet ruc = '';\nlet razonSocial = '';\n\nif (esVenta) {\n  // Para ventas en Odoo, partner_id corresponde al Cliente (comprador)\n  ruc = factura.ruc_cliente || factura.identificacion_comprador || factura.cedula_cliente || factura.ruc || '';\n  razonSocial = factura.razon_social_cliente || factura.nombre_cliente || factura.cliente || factura.razon_social;\n  if (!razonSocial || razonSocial === 'null' || String(razonSocial).trim() === '') {\n    razonSocial = factura.nombre_comercial || (ruc ? 'Cliente RUC ' + ruc : 'Consumidor Final');\n  }\n} else {\n  // Para compras en Odoo, partner_id corresponde al Proveedor (emisor)\n  ruc = factura.ruc_proveedor || rucEmisorClave || factura.identificacion_emisor || factura.ruc || '';\n  razonSocial = factura.razon_social_proveedor || factura.nombre_comercial || factura.emisor || factura.razon_social;\n  if (!razonSocial || razonSocial === 'null' || String(razonSocial).trim() === '') {\n    razonSocial = factura.nombre_comercial || (ruc ? 'Proveedor RUC ' + ruc : 'Proveedor Desconocido');\n  }\n}\n\n// 5. Metadatos de Comprobante y Trazabilidad de Nota de Credito\nlet secuencialSri = factura.numero_factura_sri || factura.secuencial || secuencialClave || '';\nconst fechaEmision = factura.fecha_emision || factura.fecha || new Date().toISOString().split('T')[0];\nconst documentoModificado = factura.documento_modificado || factura.num_doc_modificado || factura.factura_modificada || '';\nconst motivoNC = factura.motivo || factura.motivo_modificacion || 'Ajuste / Devolucion / Descuento';\n\n// Formato de Referencia Contable para Odoo\nlet refOdoo = secuencialSri;\nif (esNotaCredito) {\n  refOdoo = 'NC: ' + (secuencialSri || 'S/N');\n  if (documentoModificado) {\n    refOdoo += ' (Modifica: ' + documentoModificado + ')';\n  }\n}\n\n// 6. Gestion de Plazos de Pago (Credito vs Contado) y Vencimiento\nlet diasPlazo = Number(factura.plazo_dias) || Number(factura.plazo) || 0;\nconst formaPago = String(factura.forma_pago || '').toLowerCase();\nconst condicionPago = String(factura.condicion_pago || '').toLowerCase();\nconst esCredito = diasPlazo > 0 || \n                  condicionPago.includes('credito') || \n                  condicionPago.includes('crédito') || \n                  formaPago.includes('credito') || \n                  formaPago.includes('crédito') || \n                  formaPago === '20'; // Codigo SRI 20: Otros con utilizacion del sistema financiero\n\nif (esCredito && diasPlazo === 0) {\n  diasPlazo = 30; // Plazo por defecto en transacciones de credito\n}\n\nlet fechaVencimiento = factura.fecha_vencimiento || '';\nif (!fechaVencimiento && fechaEmision) {\n  try {\n    const parts = fechaEmision.split('-');\n    if (parts.length === 3) {\n      const d = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));\n      d.setDate(d.getDate() + (esCredito ? diasPlazo : 0));\n      const y = d.getFullYear();\n      const m = String(d.getMonth() + 1).padStart(2, '0');\n      const day = String(d.getDate()).padStart(2, '0');\n      fechaVencimiento = `${y}-${m}-${day}`;\n    } else {\n      fechaVencimiento = fechaEmision;\n    }\n  } catch (e) {\n    fechaVencimiento = fechaEmision;\n  }\n} else if (!fechaVencimiento) {\n  fechaVencimiento = fechaEmision;\n}\n\n// Mapeo oficial de Formas de Pago SRI a Odoo l10n_ec.sri.payment\nlet sriPaymentId = false;\nif (formaPago.includes('20') || formaPago.includes('financiero') || esCredito) {\n  sriPaymentId = 7; // Otros con utilizacion del sistema financiero (ID 7)\n} else if (formaPago.includes('16') || formaPago.includes('debito') || formaPago.includes('débito')) {\n  sriPaymentId = 3; // Tarjeta de debito (ID 3)\n} else if (formaPago.includes('19') || formaPago.includes('credito') || formaPago.includes('tarjeta')) {\n  sriPaymentId = 6; // Tarjeta de credito (ID 6)\n} else if (formaPago.includes('15')) {\n  sriPaymentId = 2; // Compensacion de deudas (ID 2)\n} else {\n  sriPaymentId = 1; // Sin utilizacion del sistema financiero / Efectivo (ID 1)\n}\n\n// Mapeo de Terminos de Pago a Odoo account.payment.term\nlet paymentTermId = false;\nif (esCredito) {\n  if (diasPlazo <= 15) {\n    paymentTermId = 2; // 15 Days (ID 2)\n  } else if (diasPlazo <= 30) {\n    paymentTermId = 4; // 30 Days (ID 4)\n  } else if (diasPlazo <= 45) {\n    paymentTermId = 5; // 45 Days (ID 5)\n  } else {\n    paymentTermId = 4; // 30 Days default credito\n  }\n} else {\n  paymentTermId = 1; // Immediate Payment (ID 1)\n}\n\n// 6B. Recuperacion Neuro-Simbolica de Tabla SRI (solo si la IA Edge 4-bit trunco items o sufrio bucle de tokens)\nfunction extraerTablaRideDesdeOcr(texto) {\n  if (!texto) return { items: [], subtotal: 0, iva: 0, total: 0 };\n  const lines = texto.split(/\\r?\\n/).map(l => l.trim()).filter(Boolean);\n  let subtotal = 0, iva = 0, total = 0;\n  for (let i = 0; i < lines.length; i++) {\n    const up = lines[i].toUpperCase();\n    const numNext = (i + 1 < lines.length) ? Number(lines[i + 1].replace(',', '.')) : NaN;\n    const mInline = lines[i].match(/([0-9]+\\.[0-9]{2})\\s*$/);\n    const val = mInline ? Number(mInline[1]) : (!isNaN(numNext) ? numNext : 0);\n    if (up.startsWith('SUBTOTAL')) subtotal = val;\n    else if (up.startsWith('I.V.A.') || up.startsWith('IVA')) iva = val;\n    else if (up.startsWith('TOTAL :') || up === 'TOTAL :') total = val;\n  }\n  const itemsRec = [];\n  let startIdx = -1;\n  for (let i = 0; i < lines.length; i++) {\n    if (lines[i].toUpperCase() === 'TOTAL' && i >= 4 && lines[i - 4].toUpperCase() === 'CODIGO') {\n      startIdx = i + 1;\n      break;\n    }\n  }\n  if (startIdx !== -1) {\n    let i = startIdx;\n    while (i + 4 < lines.length) {\n      const l0 = lines[i];\n      if (/^Informaci[oó]n Adicional/i.test(l0) || /^SUBTOTAL/i.test(l0)) break;\n      const cant = Number(lines[i + 2].replace(',', '.'));\n      const pu = Number(lines[i + 3].replace(',', '.'));\n      const totL = Number(lines[i + 4].replace(',', '.'));\n      if (!isNaN(cant) && !isNaN(pu) && !isNaN(totL) && cant > 0 && pu >= 0) {\n        itemsRec.push({ codigo: l0, nombre: lines[i + 1], cantidad: cant, precio_unitario: pu });\n        i += 5;\n      } else {\n        break;\n      }\n    }\n  }\n  return { items: itemsRec, subtotal, iva, total };\n}\n\n{\n  let curItems = factura.items || factura.productos || [];\n  let curTot = Number(factura.total) || 0;\n  let curSub = Number(factura.subtotal) || 0;\n  let curSum = curItems.reduce((a, it) => a + ((Number(it.cantidad) || 1) * (Number(it.precio_unitario) || Number(it.precio) || 0)), 0);\n  const llmIncompleto = curItems.length === 0 || (curSub > 0 && Math.abs(curSum - curSub) > 0.10) || (curTot === 0 && curSub === 0);\n  if (llmIncompleto && ocrTexto) {\n    const rec = extraerTablaRideDesdeOcr(ocrTexto);\n    if (rec.items.length > 0) {\n      factura.items = rec.items;\n      if (rec.subtotal > 0) factura.subtotal = rec.subtotal;\n      if (rec.iva >= 0) factura.iva = rec.iva;\n      if (rec.total > 0) factura.total = rec.total;\n    }\n  }\n}\n\n// 7. Catalogo Dinamico de Odoo y Reconciliacion Contable Inteligente\nlet items = factura.items || factura.productos || [];\nconst totalDeclarado = Number(factura.total) || Number(factura.subtotal) || 0.0;\nconst subtotalDeclarado = Number(factura.subtotal) || 0.0;\nconst catalogoOdoo = $input.all().map(e => e.json);\n\nlet baseComparacion = subtotalDeclarado > 0 ? subtotalDeclarado : totalDeclarado;\nlet sumaProvisional = items.reduce((acc, it) => acc + ((Number(it.cantidad) || 1) * (Number(it.precio_unitario) || Number(it.precio) || 0)), 0);\nlet diferencia = baseComparacion - sumaProvisional;\n\n// Reconciliacion por multiplos exactos si el OCR omitio cantidades\nif (diferencia > 0.1 && items.length > 0) {\n  for (let it of items) {\n    let precio = Number(it.precio_unitario) || Number(it.precio) || 0;\n    if (precio > 0 && Math.abs(diferencia % precio) < 0.01) {\n      let unidadesFaltantes = Math.round(diferencia / precio);\n      it.cantidad = (Number(it.cantidad) || 1) + unidadesFaltantes;\n      diferencia = 0;\n      break;\n    }\n  }\n}\n\n// Determinacion del Impuesto IVA en Odoo:\n// Compras: ID 2 (15% IVA Compras) o ID 4 (0% Imports/Compras)\n// Ventas: ID 1 (15% IVA Ventas) o ID 3 (0% Exports/Ventas)\nconst tieneIva = Number(factura.iva) > 0 || \n                 (totalDeclarado > subtotalDeclarado && Math.abs(totalDeclarado - subtotalDeclarado) > 0.05) ||\n                 (totalDeclarado > sumaProvisional && Math.abs(totalDeclarado - sumaProvisional) > 0.05);\n\nconst taxId = esVenta ? (tieneIva ? 1 : 3) : (tieneIva ? 2 : 4);\n\n// 8. Mapeo Dinamico de Lineas contra el Catalogo de Productos de Odoo\nlet lineas_odoo = [];\nlet subtotalCalculado = 0.0;\nlet productosNoEncontrados = [];\n\nfor (let i = 0; i < items.length; i++) {\n  let it = items[i];\n  let cant = Number(it.cantidad) || 1.0;\n  let precio = Number(it.precio_unitario) || Number(it.precio) || 0.0;\n  subtotalCalculado += (cant * precio);\n\n  const norm = s => String(s || '').normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').trim().toLowerCase();\n  let nombreLimpio = String(it.nombre || '').trim().toLowerCase();\n  let nombreNorm = norm(it.nombre);\n  let codigoNorm = norm(it.codigo || it.default_code || '');\n\n  // Busqueda inteligente en catalogo de Odoo (1: codigo exacto, 2: nombre exacto sin tildes, 3: substring seguro)\n  let match = null;\n  if (codigoNorm) {\n    match = catalogoOdoo.find(p => norm(p.default_code) === codigoNorm);\n  }\n  if (!match && nombreNorm.length >= 2) {\n    match = catalogoOdoo.find(p => norm(p.name) === nombreNorm);\n  }\n  if (!match && nombreNorm.length >= 3) {\n    match = catalogoOdoo.find(p => {\n      let codeOdoo = norm(p.default_code);\n      if (codeOdoo.length >= 3 && nombreNorm.includes(codeOdoo)) return true;\n      let nomOdoo = norm(p.name);\n      return nomOdoo.length >= 3 && (nomOdoo.includes(nombreNorm) || nombreNorm.includes(nomOdoo));\n    });\n  }\n\n  // Fallback seguro: ID 59 (Item Pendiente de Homologacion Contable - tipo servicio)\n  let idFinal = match ? match.id : 59;\n  if (!match) {\n    productosNoEncontrados.push(it.nombre || 'Item sin nombre');\n  }\n\n  lineas_odoo.push([0, 0, {\n    'product_id': idFinal,\n    'name': it.nombre || 'Producto general',\n    'price_unit': precio,\n    'quantity': cant,\n    'tax_ids': [[6, 0, [taxId]]]\n  }]);\n}\n\nsubtotalCalculado = Math.round(subtotalCalculado * 100) / 100;\nconst cuadraTotales = totalDeclarado === 0 || \n                      Math.abs(subtotalCalculado - totalDeclarado) <= 0.05 ||\n                      (subtotalDeclarado > 0 && Math.abs(subtotalCalculado - subtotalDeclarado) <= 0.05) ||\n                      Math.abs(Math.round(subtotalCalculado * 1.15 * 100) / 100 - totalDeclarado) <= 0.10; // IVA 15% SRI Ecuador\n\nconst esFacturaValida = lineas_odoo.length > 0 && cuadraTotales;\n\nreturn [{\n  json: {\n    // Retrocompatibilidad total\n    ruc_proveedor: ruc,\n    nombre_cliente_ia: razonSocial,\n    numero_factura_sri: secuencialSri,\n    clave_acceso: claveAcceso,\n    fecha_ia: fechaEmision,\n    mis_lineas_factura: lineas_odoo,\n    subtotal_calculado: subtotalCalculado,\n    total_declarado: totalDeclarado,\n    cuadra_contabilidad: cuadraTotales,\n    es_factura_valida: esFacturaValida,\n    \n    // Metadatos contables y tributarios SRI\n    tipo_comprobante_sri: tipoSri,\n    es_nota_credito: esNotaCredito,\n    es_venta: esVenta,\n    move_type: moveType,\n    referencia_asiento: refOdoo,\n    documento_modificado: documentoModificado,\n    motivo_nc: motivoNC,\n    es_credito: esCredito,\n    plazo_dias: diasPlazo,\n    fecha_vencimiento: fechaVencimiento,\n    l10n_ec_sri_payment_id: sriPaymentId,\n    invoice_payment_term_id: paymentTermId,\n    productos_no_encontrados: productosNoEncontrados\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1056,
+        480
+      ],
+      "id": "c59a93ab-f35a-486f-8d85-c3c1efe36a90",
+      "name": "Normalizar_Esquema_SRI",
+      "alwaysOutputData": false
+    },
+    {
+      "parameters": {
+        "resource": "custom",
+        "customResource": "=product.product",
+        "operation": "getAll",
+        "returnAll": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.odoo",
+      "typeVersion": 1,
+      "position": [
+        864,
+        672
+      ],
+      "id": "f5c215ea-6f36-4b1c-9366-4670015be2be",
+      "name": "Buscar_Producto_Odoo",
+      "alwaysOutputData": true,
+      "credentials": {
+        "odooApi": {
+          "id": "Kv4DZSkvGHHPDPrl",
+          "name": "Odoo account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "e1e94b72-0153-441d-a876-1196017a1846",
+              "leftValue": "={{ $json.es_factura_valida }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1216,
+        640
+      ],
+      "id": "d1e11bdd-1ae8-480c-a77f-2daa51af2d4d",
+      "name": "¿Producto_Valido?"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "259be588-6772-4be4-bd46-e41e8ecde46a",
+              "name": "output",
+              "value": "🚨 ALERTA DE SISTEMA: Se ha bloqueado la factura. La Inteligencia Artificial intentó procesar un producto que no existe en la base de datos de Odoo.",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1440,
+        720
+      ],
+      "id": "8f04b0f4-0b7c-4d2b-a7f4-c8bca432a0b5",
+      "name": "Preparar_Error_Chatter"
+    },
+    {
+      "parameters": {
+        "resource": "custom",
+        "customResource": "mail.message",
+        "fieldsToCreateOrUpdate": {
+          "fields": [
+            {
+              "fieldName": "model",
+              "fieldValue": "account.move"
+            },
+            {
+              "fieldName": "res_id",
+              "fieldValue": "={{ $('Webhook').first().json.body._id }}"
+            },
+            {
+              "fieldName": "body",
+              "fieldValue": "<p style=\"color:red; font-weight:bold;\">⚠️ FACTURA NO PROCESADA: El documento subido no contiene productos válidos en el inventario de Odoo.</p>"
+            },
+            {
+              "fieldName": "message_type",
+              "fieldValue": "comment"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.odoo",
+      "typeVersion": 1,
+      "position": [
+        1680,
+        736
+      ],
+      "id": "57fcaadd-6e83-461a-a87b-0ff53c43b65c",
+      "name": "Publicar_Alerta_Odoo",
+      "credentials": {
+        "odooApi": {
+          "id": "Kv4DZSkvGHHPDPrl",
+          "name": "Odoo account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "custom",
+        "customResource": "=res.partner",
+        "operation": "getAll",
+        "limit": 1,
+        "options": {},
+        "filterRequest": {
+          "filter": [
+            {
+              "fieldName": "name",
+              "value": "={{ $json.nombre_cliente_ia }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.odoo",
+      "typeVersion": 1,
+      "position": [
+        1456,
+        480
+      ],
+      "id": "03b4a78b-4cbc-4424-80f2-f9732bcc1024",
+      "name": "Buscar_Proveedor_RUC",
+      "alwaysOutputData": true,
+      "credentials": {
+        "odooApi": {
+          "id": "Kv4DZSkvGHHPDPrl",
+          "name": "Odoo account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "a3ee63ca-e1e2-418f-8f4a-659269f19492",
+              "leftValue": "={{ $json.id || 0 }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1680,
+        496
+      ],
+      "id": "c9de9415-01d6-4721-a822-c73bd97edb15",
+      "name": "¿Existe_Proveedor?",
+      "alwaysOutputData": false
+    },
+    {
+      "parameters": {
+        "contactName": "={{ $('Normalizar_Esquema_SRI').first().json.nombre_cliente_ia }}",
+        "additionalFields": {
+          "vat": "={{ $('Normalizar_Esquema_SRI').first().json.ruc_proveedor }}"
+        }
+      },
+      "type": "n8n-nodes-base.odoo",
+      "typeVersion": 1,
+      "position": [
+        1888,
+        592
+      ],
+      "id": "48530d79-5e51-463c-b4b9-840f62daf9d8",
+      "name": "Registrar_Nuevo_Proveedor",
+      "credentials": {
+        "odooApi": {
+          "id": "Kv4DZSkvGHHPDPrl",
+          "name": "Odoo account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "custom",
+        "customResource": "=account.move",
+        "operation": "update",
+        "customResourceId": "={{ $('Webhook').first().json.body._id }}",
+        "fieldsToCreateOrUpdate": {
+          "fields": [
+            {
+              "fieldName": "move_type",
+              "fieldValue": "={{ $('Normalizar_Esquema_SRI').first().json.move_type }}"
+            },
+            {
+              "fieldName": "partner_id",
+              "fieldValue": "={{ $json.id }}"
+            },
+            {
+              "fieldName": "invoice_date",
+              "fieldValue": "={{ $('Normalizar_Esquema_SRI').first().json.fecha_ia }}"
+            },
+            {
+              "fieldName": "invoice_date_due",
+              "fieldValue": "={{ $('Normalizar_Esquema_SRI').first().json.fecha_vencimiento || $('Normalizar_Esquema_SRI').first().json.fecha_ia }}"
+            },
+            {
+              "fieldName": "l10n_ec_sri_secuencial",
+              "fieldValue": "={{ $('Normalizar_Esquema_SRI').first().json.numero_factura_sri }}"
+            },
+            {
+              "fieldName": "l10n_ec_sri_access_key",
+              "fieldValue": "={{ $('Normalizar_Esquema_SRI').first().json.clave_acceso }}"
+            },
+            {
+              "fieldName": "ref",
+              "fieldValue": "={{ $('Normalizar_Esquema_SRI').first().json.referencia_asiento || $('Normalizar_Esquema_SRI').first().json.numero_factura_sri }}"
+            },
+            {
+              "fieldName": "invoice_line_ids",
+              "fieldValue": "={{ $('Normalizar_Esquema_SRI').first().json.mis_lineas_factura }}"
+            },
+            {
+              "fieldName": "l10n_ec_sri_payment_id",
+              "fieldValue": "={{ $('Normalizar_Esquema_SRI').first().json.l10n_ec_sri_payment_id }}"
+            },
+            {
+              "fieldName": "invoice_payment_term_id",
+              "fieldValue": "={{ $('Normalizar_Esquema_SRI').first().json.invoice_payment_term_id }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.odoo",
+      "typeVersion": 1,
+      "position": [
+        2064,
+        464
+      ],
+      "id": "8bdbdca1-b930-4602-b457-d7a3c3b20d42",
+      "name": "Asentar_Factura_Odoo",
+      "alwaysOutputData": true,
+      "credentials": {
+        "odooApi": {
+          "id": "Kv4DZSkvGHHPDPrl",
+          "name": "Odoo account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "9a5328cb-8d71-46ee-a956-140c8ca0a799",
+              "name": "output",
+              "value": "={{ 'OK: ' + ($('Normalizar_Esquema_SRI').first().json.es_nota_credito ? 'Nota de Credito' : 'Factura') + ' (' + $('Normalizar_Esquema_SRI').first().json.move_type + ') procesada con exito! Contacto: ' + $('Normalizar_Esquema_SRI').first().json.nombre_cliente_ia + ' | ID Odoo: ' + $json.id + ' | Condicion: ' + ($('Normalizar_Esquema_SRI').first().json.es_credito ? ('Credito ' + $('Normalizar_Esquema_SRI').first().json.plazo_dias + ' dias (Vence: ' + $('Normalizar_Esquema_SRI').first().json.fecha_vencimiento + ')') : 'Contado') }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2336,
+        512
+      ],
+      "id": "f74b6b5c-4ab8-4004-9467-1d4bad053641",
+      "name": "Respuesta_Final_Log"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://100.100.192.27:8080/api/extract",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "prompt",
+              "value": "={{ \"Extrae los datos contables del comprobante SRI en JSON sin markdown con las claves: fecha_emision, ruc_proveedor, razon_social_proveedor, plazo_dias, subtotal, iva, total, items (array de objetos con: nombre, cantidad, precio_unitario). Texto:\\n\" + $json.texto }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        688,
+        480
+      ],
+      "id": "48010468-f729-4c2b-b1b2-747bd1089f7c",
+      "name": "Inferencia_Edge_ARM64"
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Descargar_Adjunto_Odoo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Descargar_Adjunto_Odoo": {
+      "main": [
+        [
+          {
+            "node": "Preparar_Payload_OCR",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar_Payload_OCR": {
+      "main": [
+        [
+          {
+            "node": "OCR_Tesseract_Flask",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OCR_Tesseract_Flask": {
+      "main": [
+        [
+          {
+            "node": "Inferencia_Edge_ARM64",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalizar_Esquema_SRI": {
+      "main": [
+        [
+          {
+            "node": "¿Producto_Valido?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar_Producto_Odoo": {
+      "main": [
+        [
+          {
+            "node": "Normalizar_Esquema_SRI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Producto_Valido?": {
+      "main": [
+        [
+          {
+            "node": "Buscar_Proveedor_RUC",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Preparar_Error_Chatter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar_Error_Chatter": {
+      "main": [
+        [
+          {
+            "node": "Publicar_Alerta_Odoo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar_Proveedor_RUC": {
+      "main": [
+        [
+          {
+            "node": "¿Existe_Proveedor?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Existe_Proveedor?": {
+      "main": [
+        [
+          {
+            "node": "Asentar_Factura_Odoo",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Registrar_Nuevo_Proveedor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Registrar_Nuevo_Proveedor": {
+      "main": [
+        [
+          {
+            "node": "Asentar_Factura_Odoo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Asentar_Factura_Odoo": {
+      "main": [
+        [
+          {
+            "node": "Respuesta_Final_Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Inferencia_Edge_ARM64": {
+      "main": [
+        [
+          {
+            "node": "Buscar_Producto_Odoo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "staticData": null,
+  "pinData": {}
+}

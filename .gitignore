@@ -1,0 +1,24 @@
+# Credenciales y entorno local (ISO/IEC 27001/27002)
+.env
+*.key
+*.pem
+*.p12
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Modelos cuantizados pesados y lote completo generado localmente
+*.task
+*.litertlm
+*.gguf
+*.bin
+lote_50_facturas/
+
+# Documentos de tesis y temporales
+*.docx
+*.bak
+.DS_Store
+Thumbs.db
